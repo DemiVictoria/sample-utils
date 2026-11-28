@@ -18,7 +18,7 @@ jobs:
         run: |
           docker pull mcr.microsoft.com/dotnet/sdk:8.0
           docker image inspect --format '{{.Id}} {{json .RepoDigests}}' mcr.microsoft.com/dotnet/sdk:8.0
-      - name: Compile and run without network
+      - name: Compile and run without network or NuGet
         shell: bash
         run: |
           set -euo pipefail
@@ -35,9 +35,17 @@ jobs:
               mkdir /tmp/check
               cp /input/Program.cs /input/sample-utils.csproj /tmp/check/
               cd /tmp/check
-              printf "%s\n" "<configuration><packageSources><clear /></packageSources></configuration>" > NuGet.Config
-              dotnet restore sample-utils.csproj --configfile NuGet.Config -p:NuGetAudit=false
-              dotnet run --project sample-utils.csproj --configuration Release --no-restore
+              test "$(id -u)" = 65534
+              sdk_dir="$(dirname "$(find /usr/share/dotnet/sdk -path "*/Roslyn/bincore/csc.dll" -print -quit)")"
+              ref_dir="$(find /usr/share/dotnet/packs/Microsoft.NETCore.App.Ref -type d -path "*/ref/net8.0" -print -quit)"
+              test -n "$sdk_dir" && test -n "$ref_dir"
+              set --
+              for ref in "$ref_dir"/*.dll; do
+                set -- "$@" "-reference:$ref"
+              done
+              dotnet exec "$sdk_dir/csc.dll" -nologo -noconfig -nostdlib+ -warnaserror+ -target:exe -out:check.dll "$@" Program.cs
+              cp "$sdk_dir/csc.runtimeconfig.json" check.runtimeconfig.json
+              dotnet exec check.dll
             '
       - name: Remove container if still present
         if: always()
