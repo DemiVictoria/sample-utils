@@ -33,6 +33,9 @@ jobs:
             --mount "type=bind,src=$PWD/examples/inventory/Inventory.cs,dst=/input/Candidate.cs,readonly" \
             "$image_id" sh -eu -c '
               mkdir /tmp/check
+              check_input() { test -f "$1" && test -s "$1"; }
+              check_input /input/Behavior.cs
+              check_input /input/Candidate.cs
               cp /input/Behavior.cs /input/Candidate.cs /tmp/check/
               cd /tmp/check
               test "$(id -u)" = 65534
@@ -45,7 +48,30 @@ jobs:
               done
               dotnet exec "$sdk_dir/csc.dll" -nologo -noconfig -nostdlib+ -langversion:5 -warnaserror+ -target:exe -main:Program -out:check.dll "$@" Behavior.cs Candidate.cs
               cp "$sdk_dir/csc.runtimeconfig.json" check.runtimeconfig.json
-              dotnet exec check.dll
+              timeout --signal=TERM --kill-after=2s 20s dotnet exec check.dll
+              if check_input /tmp/check/absent.cs; then
+                echo "Missing input was accepted"; exit 1
+              fi
+              : > empty.cs
+              if check_input empty.cs; then
+                echo "Empty input was accepted"; exit 1
+              fi
+              printf "%s\n" "public class Broken {" > broken.cs
+              if dotnet exec "$sdk_dir/csc.dll" -nologo -noconfig -nostdlib+ -langversion:5 -warnaserror+ -target:library -out:broken.dll "$@" broken.cs > broken.log 2>&1; then
+                echo "Malformed code compiled"; exit 1
+              fi
+              grep -F "error CS1513" broken.log
+              test ! -e broken.dll
+              printf "%s\n" "static class Program { static void Main() { System.Console.WriteLine(\"HANG_STARTED\"); System.Threading.Thread.Sleep(System.Threading.Timeout.Infinite); } }" > hang.cs
+              dotnet exec "$sdk_dir/csc.dll" -nologo -noconfig -nostdlib+ -langversion:5 -warnaserror+ -target:exe -main:Program -out:hang.dll "$@" hang.cs
+              cp "$sdk_dir/csc.runtimeconfig.json" hang.runtimeconfig.json
+              set +e
+              timeout --signal=TERM --kill-after=2s 5s dotnet exec hang.dll > hang.log 2>&1
+              rc=$?
+              set -e
+              grep -Fx HANG_STARTED hang.log
+              test "$rc" -eq 124
+              echo "Negative checks passed: missing input, empty input, malformed code, execution timeout."
             '
       - name: Remove container if still present
         if: always()
