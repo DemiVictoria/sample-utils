@@ -39,6 +39,19 @@ jobs:
               cp /input/Behavior.cs /input/Candidate.cs /tmp/check/
               cd /tmp/check
               test "$(id -u)" = 65534
+              test "$(id -g)" = 65534
+              grep -Eq "^CapEff:[[:space:]]+0+$" /proc/self/status
+              grep -Eq "^NoNewPrivs:[[:space:]]+1$" /proc/self/status
+              test -z "$(ls /sys/class/net | grep -vx lo || true)"
+              test "$(ls -A /input | sort | tr "\n" " ")" = "Behavior.cs Candidate.cs "
+              test ! -e /var/run/docker.sock
+              test ! -e /run/secrets
+              test -z "${GITHUB_TOKEN-}${GH_TOKEN-}${ACTIONS_RUNTIME_TOKEN-}${GROQ_API_KEY-}${CLOUDFLARE_API_TOKEN-}"
+              if touch /input/isolation-probe 2>/dev/null; then exit 1; fi
+              if touch /isolation-probe 2>/dev/null; then exit 1; fi
+              if printf "" >> /input/Candidate.cs 2>/dev/null; then exit 1; fi
+              echo "Isolation probes passed: user, capabilities, network interfaces, mounts, credentials and writes."
+
               sdk_dir="$(dirname "$(find /usr/share/dotnet/sdk -path "*/Roslyn/bincore/csc.dll" -print -quit)")"
               ref_dir="$(find /usr/share/dotnet/packs/Microsoft.NETCore.App.Ref -type d -path "*/ref/net8.0" -print -quit)"
               test -n "$sdk_dir" && test -n "$ref_dir"
