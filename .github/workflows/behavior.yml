@@ -14,8 +14,16 @@ jobs:
         include:
           - case: UI
             file: UiState.cs
+            folder: a
           - case: SEQ
             file: Sequencer.cs
+            folder: a
+          - case: UI
+            file: UiState.cs
+            folder: b
+          - case: SEQ
+            file: Sequencer.cs
+            folder: b
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -38,7 +46,7 @@ jobs:
             --env HOME=/tmp --env DOTNET_CLI_HOME=/tmp/dotnet \
             --env DOTNET_CLI_TELEMETRY_OPTOUT=1 --env DOTNET_NOLOGO=1 \
             --mount "type=bind,src=$PWD/checks/Behavior.cs,dst=/input/Behavior.cs,readonly" \
-            --mount "type=bind,src=$PWD/checks/reference/${{ matrix.file }},dst=/input/Candidate.cs,readonly" \
+            --mount "type=bind,src=$PWD/checks/${{ matrix.folder }}/${{ matrix.file }},dst=/input/Candidate.cs,readonly" \
             --env TEST_CASE=${{ matrix.case }} \
             "$image_id" sh -eu -c '
               mkdir /tmp/check
