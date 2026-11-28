@@ -1,0 +1,61 @@
+name: Behavior checks
+on:
+  push:
+    branches: [main]
+    paths: ['checks/**', '.github/workflows/behavior.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - case: UI
+            file: UiState.cs
+          - case: SEQ
+            file: Sequencer.cs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare SDK image
+        run: |
+          docker pull mcr.microsoft.com/dotnet/sdk:8.0
+          docker image inspect --format '{{.Id}} {{json .RepoDigests}}' mcr.microsoft.com/dotnet/sdk:8.0
+      - name: Compile and run without network or NuGet
+        shell: bash
+        run: |
+          set -euo pipefail
+          image_id="$(docker image inspect --format '{{.Id}}' mcr.microsoft.com/dotnet/sdk:8.0)"
+          timeout --signal=TERM --kill-after=15s 180s docker run --rm --name sample-check --pull never \
+            --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --pids-limit 256 --memory 1g --cpus 2 --user 65534:65534 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=512m,mode=1777 \
+            --env HOME=/tmp --env DOTNET_CLI_HOME=/tmp/dotnet \
+            --env DOTNET_CLI_TELEMETRY_OPTOUT=1 --env DOTNET_NOLOGO=1 \
+            --mount "type=bind,src=$PWD/checks/Behavior.cs,dst=/input/Behavior.cs,readonly" \
+            --mount "type=bind,src=$PWD/checks/reference/${{ matrix.file }},dst=/input/Candidate.cs,readonly" \
+            --env TEST_CASE=${{ matrix.case }} \
+            "$image_id" sh -eu -c '
+              mkdir /tmp/check
+              cp /input/Behavior.cs /input/Candidate.cs /tmp/check/
+              cd /tmp/check
+              test "$(id -u)" = 65534
+              sdk_dir="$(dirname "$(find /usr/share/dotnet/sdk -path "*/Roslyn/bincore/csc.dll" -print -quit)")"
+              ref_dir="$(find /usr/share/dotnet/packs/Microsoft.NETCore.App.Ref -type d -path "*/ref/net8.0" -print -quit)"
+              test -n "$sdk_dir" && test -n "$ref_dir"
+              set --
+              for ref in "$ref_dir"/*.dll; do
+                set -- "$@" "-reference:$ref"
+              done
+              dotnet exec "$sdk_dir/csc.dll" -nologo -noconfig -nostdlib+ -langversion:5 -warnaserror+ -target:exe -main:Program -define:"$TEST_CASE" -out:check.dll "$@" Behavior.cs Candidate.cs
+              cp "$sdk_dir/csc.runtimeconfig.json" check.runtimeconfig.json
+              dotnet exec check.dll
+            '
+      - name: Remove container if still present
+        if: always()
+        run: docker rm -f sample-check 2>/dev/null || true
