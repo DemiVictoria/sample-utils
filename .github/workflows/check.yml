@@ -9,10 +9,36 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Compile and run
-        run: dotnet run --project sample-utils.csproj --configuration Release
+      - name: Prepare SDK image
+        run: |
+          docker pull mcr.microsoft.com/dotnet/sdk:8.0
+          docker image inspect --format '{{.Id}} {{json .RepoDigests}}' mcr.microsoft.com/dotnet/sdk:8.0
+      - name: Compile and run without network
+        shell: bash
+        run: |
+          set -euo pipefail
+          image_id="$(docker image inspect --format '{{.Id}}' mcr.microsoft.com/dotnet/sdk:8.0)"
+          timeout --signal=TERM --kill-after=15s 180s docker run --rm --name sample-check --pull never \
+            --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --pids-limit 256 --memory 1g --cpus 2 --user 65534:65534 \
+            --tmpfs /tmp:rw,nosuid,nodev,size=512m,mode=1777 \
+            --env HOME=/tmp --env DOTNET_CLI_HOME=/tmp/dotnet \
+            --env DOTNET_CLI_TELEMETRY_OPTOUT=1 --env DOTNET_NOLOGO=1 \
+            --mount "type=bind,src=$PWD/Program.cs,dst=/input/Program.cs,readonly" \
+            --mount "type=bind,src=$PWD/sample-utils.csproj,dst=/input/sample-utils.csproj,readonly" \
+            "$image_id" sh -eu -c '
+              mkdir /tmp/check
+              cp /input/Program.cs /input/sample-utils.csproj /tmp/check/
+              cd /tmp/check
+              printf "%s\n" "<configuration><packageSources><clear /></packageSources></configuration>" > NuGet.Config
+              dotnet restore sample-utils.csproj --configfile NuGet.Config -p:NuGetAudit=false
+              dotnet run --project sample-utils.csproj --configuration Release --no-restore
+            '
+      - name: Remove container if still present
+        if: always()
+        run: docker rm -f sample-check 2>/dev/null || true
